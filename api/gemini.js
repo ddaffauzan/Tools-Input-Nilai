@@ -5,21 +5,20 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL;
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
   if (!apiKey) {
     return res.status(500).json({ error: "GEMINI_API_KEY belum diatur pada Environment Variables Vercel." });
   }
-  if (!model) {
-    return res.status(500).json({ error: "GEMINI_MODEL belum diatur pada Environment Variables Vercel." });
-  }
 
   try {
-    const { prompt, parts } = req.body || {};
+    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    const { prompt, parts } = body;
     if (typeof prompt !== "string" || !Array.isArray(parts)) {
       return res.status(400).json({ error: "Format permintaan tidak valid." });
     }
 
+    if (parts.length > 6) return res.status(400).json({ error: "Maksimal 6 bagian gambar/teks dalam satu permintaan." });
     const modelParts = [{ text: prompt }];
     for (const part of parts) {
       if (part && typeof part.data === "string" && typeof part.mimeType === "string") {
@@ -32,7 +31,10 @@ export default async function handler(req, res) {
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const upstream = await fetch(endpoint, {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    let upstream;
+    try { upstream = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -60,6 +62,8 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ text });
   } catch (error) {
-    return res.status(500).json({ error: error.message || "Terjadi kesalahan pada server Gemini." });
+    const message = error.name === "AbortError" ? "Permintaan Gemini melewati batas waktu 25 detik. Coba satu halaman per foto." : (error.message || "Terjadi kesalahan pada server Gemini.");
+    console.error("[api/gemini]", message);
+    return res.status(500).json({ error: message, model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite" });
   }
 }
